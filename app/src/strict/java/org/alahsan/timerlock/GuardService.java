@@ -55,6 +55,10 @@ public class GuardService extends AccessibilityService {
     private static final long COVERED_MS = 300;
     private int ticks;
     private long unfocusedSince;
+    /** Closes made because the lock page looked covered; capped so an idle lock is never spammed. */
+    private int coverTries;
+    private static final int MAX_COVER_TRIES = 3;
+    static volatile int byPanel, byCover;
 
     private void onLockChanged() {
         try {
@@ -70,6 +74,7 @@ public class GuardService extends AccessibilityService {
         handler.removeCallbacksAndMessages(null);
         unfocusedSince = 0;
         ticks = 0;
+        coverTries = 0;
         host.check();
         if (store.isLocked()) {
             host.ensureShown();
@@ -85,8 +90,9 @@ public class GuardService extends AccessibilityService {
         if (store == null || !store.isLocked()) return;
         try {
             if (shadeOpen()) {
+                byPanel++;
                 closeShade();
-            } else if (coveredTooLong()) {
+            } else if (coverNeedsClose()) {
                 closeShade(); // something the window list does not show is lying over the lock page
             }
             if (++ticks % 10 == 0 && host != null) host.ensureShown(); // about once a second
@@ -100,7 +106,9 @@ public class GuardService extends AccessibilityService {
 
     /** The lock page is open but lost focus (the panel is over it) for longer than COVERED_MS. */
     private boolean coveredTooLong() {
-        if (!LockActivity.resumed || !LockActivity.hadFocus || LockActivity.focused || keyguardOn()) {
+        if (LockActivity.focused) coverTries = 0; // focus came back: the next cover is a new one
+        if (!LockActivity.resumed || !LockActivity.hadFocus || LockActivity.focused || keyguardOn()
+                || !otherWindowFocused()) {
             unfocusedSince = 0;
             return false;
         }
@@ -109,14 +117,53 @@ public class GuardService extends AccessibilityService {
         return now - unfocusedSince >= COVERED_MS;
     }
 
+    /**
+     * Close for a covered lock page at most MAX_COVER_TRIES times in a row. When focus does not come
+     * back after that, nothing is really covering it, and closing again would only spam the phone.
+     */
+    private boolean coverNeedsClose() {
+        if (coverTries >= MAX_COVER_TRIES || !coveredTooLong()) return false;
+        coverTries++;
+        byCover++;
+        return true;
+    }
+
+    /**
+     * Whether a window that is not ours holds focus. Our own black window and the lock page never
+     * count, and when the phone reports no focused window at all, nothing is lying over the lock.
+     */
+    private boolean otherWindowFocused() {
+        List<AccessibilityWindowInfo> ws;
+        try {
+            ws = getWindows();
+        } catch (RuntimeException ex) {
+            return false;
+        }
+        for (AccessibilityWindowInfo w : ws) {
+            if (!w.isFocused()) continue;
+            if (w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return false;
+            CharSequence pkg = null;
+            try {
+                android.view.accessibility.AccessibilityNodeInfo root = w.getRoot();
+                if (root != null) pkg = root.getPackageName();
+            } catch (RuntimeException ignored) {
+            }
+            return pkg == null || !getPackageName().contentEquals(pkg);
+        }
+        return false;
+    }
+
     /** Called by the lock page the moment it loses focus, which is what pulling the panel down does. */
     void poke() {
         if (store == null || !store.isLocked()) return;
-        if (shadeOpen()) closeShade();
+        coverTries = 0; // the lock page just lost focus: a fresh cover
+        if (shadeOpen()) { byPanel++; closeShade(); }
         for (long d : new long[]{60, 150, 320, 600}) {
             handler.postDelayed(() -> {
                 try {
-                    if (store.isLocked() && (shadeOpen() || coveredTooLong())) closeShade();
+                    if (!store.isLocked()) return;
+                    if (shadeOpen()) { byPanel++; closeShade(); }
+                    else if (coverNeedsClose()) closeShade();
                 } catch (RuntimeException ignored) {
                 }
             }, d);
@@ -125,7 +172,7 @@ public class GuardService extends AccessibilityService {
 
     private void recheckShade() {
         try {
-            if (store != null && store.isLocked() && shadeOpen()) closeShade();
+            if (store != null && store.isLocked() && shadeOpen()) { byPanel++; closeShade(); }
         } catch (RuntimeException ignored) {
         }
     }
@@ -149,7 +196,7 @@ public class GuardService extends AccessibilityService {
         CharSequence pkg = e.getPackageName();
         if (pkg != null && SYSTEM_UI.contentEquals(pkg)) {
             // any System UI window or content change during a lock: the panel may be coming down
-            if (shadeOpen()) closeShade();
+            if (shadeOpen()) { byPanel++; closeShade(); }
             else {
                 handler.removeCallbacks(recheck);
                 handler.postDelayed(recheck, 80);
@@ -159,6 +206,7 @@ public class GuardService extends AccessibilityService {
             // home screen, recents or another app came to the front: put the lock back at once
             LockFront.ensure(this, true);
         } else if (e.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED && shadeOpen()) {
+            byPanel++;
             closeShade();
         }
     }
@@ -187,7 +235,9 @@ public class GuardService extends AccessibilityService {
             }
             // Some phones hide the panel's content from the window list for a moment (root is null);
             // a large system window over the lock is treated as the panel all the same.
-            if (pkg == null || SYSTEM_UI.contentEquals(pkg)) return true;
+            if (SYSTEM_UI.contentEquals(pkg)) return true;
+            // Hidden content: only a panel when it took focus away from the lock page.
+            if (pkg == null && !LockActivity.focused) return true;
         }
         return false;
     }
@@ -203,7 +253,7 @@ public class GuardService extends AccessibilityService {
         // A fast second swipe can reopen it; check again shortly.
         handler.postDelayed(() -> {
             try {
-                if (store.isLocked() && shadeOpen()) closeShade();
+                if (store.isLocked() && shadeOpen()) { byPanel++; closeShade(); }
             } catch (RuntimeException ignored) {
             }
         }, 120);

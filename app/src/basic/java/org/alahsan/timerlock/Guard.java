@@ -18,6 +18,8 @@ final class Guard {
 
     static int shadeClosed() { return 0; }
 
+    static String stats() { return ""; }
+
     static void dump(PrintWriter pw) { }
 
     static String label(Context c) { return ""; }
