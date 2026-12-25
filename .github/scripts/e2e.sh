@@ -109,8 +109,38 @@ adb shell am start -n $PKG/.MainActivity; sleep 3
 ui has-text "✓ চালু আছে — লক চলার সময় পুরো" && ok "overlay permission shows as on" || bad "overlay permission shows as on"
 if [ "$FLAVOR" = strict ]; then
   ui has-text "✓ চালু আছে — লক চলার সময় উপর" && ok "strict guard shows as on" || bad "strict guard shows as on"
-  # One-time grant: after it the app switches its own guard back on when the phone stops it.
-  adb shell pm grant $PKG android.permission.WRITE_SECURE_SETTINGS
+  # One-time permanent permission WITHOUT a computer: the Shizuku app on the phone, then one tap here.
+  ui find-text "এটি না দিলে ফোন মাঝে মাঝে" && ok "permanent permission shows as not given yet" || bad "permanent permission shows as not given yet"
+  curl -sSLo /tmp/shizuku.apk "$SHIZUKU_APK_URL" && adb install -r /tmp/shizuku.apk && ok "Shizuku installs" || bad "Shizuku installs"
+  # On a phone this is Shizuku's "Start" over Wireless debugging; in the emulator adb starts the same helper.
+  adb shell monkey -p moe.shizuku.privileged.api -c android.intent.category.LAUNCHER 1 >/dev/null; sleep 6
+  ui dismiss-popups
+  adb shell sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh 2>&1 | tail -3
+  sleep 3
+  if ! adb shell ps -A | grep -q shizuku_server; then
+    LIB="$(adb shell pm path moe.shizuku.privileged.api | head -1 | sed 's/package://; s/base.apk//' | tr -d '\r')"
+    adb shell "${LIB}lib/x86_64/libshizuku.so" 2>&1 | tail -3; sleep 3
+  fi
+  adb shell ps -A | grep -q shizuku_server && ok "Shizuku helper runs" || bad "Shizuku helper runs"
+  adb shell input keyevent KEYCODE_HOME; sleep 1
+  adb shell am start -n $PKG/.MainActivity; sleep 3
+  ui tap-text "স্থায়ী অনুমতি দিন"; sleep 3
+  shot 02a-shizuku-asks
+  ui tap-any "Allow all the time" "ALLOW ALL THE TIME" "Allow" "ALLOW"; sleep 6
+  shot 02b-permanent-granted
+  ui has-text "স্থায়ী অনুমতি দেওয়া হয়েছে" && ok "one tap gives the permanent permission" || bad "one tap gives the permanent permission"
+  ui tap-any "ঠিক আছে"; sleep 1
+  if adb shell dumpsys package $PKG | grep -q "android.permission.WRITE_SECURE_SETTINGS: granted=true"; then
+    ok "permanent permission is granted on the phone"
+  else
+    bad "permanent permission is granted on the phone"
+    adb shell pm grant $PKG android.permission.WRITE_SECURE_SETTINGS # keep testing the rest
+  fi
+  # Shizuku is not needed any more: stop it and remove it
+  adb shell pkill -f shizuku_server || true
+  adb uninstall moe.shizuku.privileged.api >/dev/null && ok "Shizuku can be removed afterwards" || bad "Shizuku can be removed afterwards"
+  adb shell am start -n $PKG/.MainActivity; sleep 3
+  ui find-text "✓ স্থায়ী অনুমতি দেওয়া আছে" && ok "permanent permission shows as given" || bad "permanent permission shows as given"
   adb shell input keyevent KEYCODE_HOME; sleep 1
   adb shell settings put secure enabled_accessibility_services '""'; sleep 3
   adb shell am start -n $PKG/.MainActivity; sleep 5
@@ -151,16 +181,24 @@ adb shell am start -n $PKG/.MainActivity; sleep 2
 ui scroll-to-edit "কত মিনিট"; ui dismiss-popups; adb shell input text 2
 adb shell input keyevent KEYCODE_BACK; sleep 1
 shot 05-one-minute-chosen
-start_lock
+if [ "$FLAVOR" = strict ]; then
+  # The phone stops the guard right before the lock: with the permanent permission the app switches
+  # it back on by itself and starts the lock, without sending anyone to Accessibility settings.
+  adb shell settings put secure enabled_accessibility_services '""'; sleep 2
+  ui tap-text "লক চালু করুন"; sleep 6; ui tap-text "চালু করুন"; sleep 4
+else
+  start_lock
+fi
 START=$(date +%s)
 expect_state "shown=true" "screen goes black"
 expect_state "LOCKMSG এখন আপনার ফোন টেপার সময় নয়" "default message shows on the black screen"
 if [ "$FLAVOR" = strict ]; then
   expect_state "LOCKMODE strict" "strict guard draws the lock above the system bars"
+  ok_guard="$(state | grep LOCKGUARD)"; echo "$ok_guard"
   # While the lock page settles in, the guard may close a covering window a few times; after that,
   # with nobody touching the phone, it must stay quiet.
   sleep 2; C1="$(shade_count)"; sleep 4; C2="$(shade_count)"
-  echo "guard closes while idle: $C1 -> $C2"
+  echo "guard closes while idle: $C1 -> $C2"; state | grep -E "LOCKGUARD|LOCKFRONT"
   [ -n "$C1" ] && [ "$C1" = "$C2" ] && ok "guard does nothing until the panel is pulled" || bad "guard does nothing until the panel is pulled"
 else
   expect_state "LOCKMODE overlay" "lock runs with the overlay only"
@@ -223,6 +261,11 @@ sleep 10
 expect_gone "restart ends the lock"
 shot 17-after-restart
 adb shell am start -n $PKG/.MainActivity; sleep 3
+if [ "$FLAVOR" = strict ]; then
+  adb shell dumpsys package $PKG | grep -q "android.permission.WRITE_SECURE_SETTINGS: granted=true" \
+    && ok "permanent permission survives the restart" || bad "permanent permission survives the restart"
+  ui find-text "✓ চালু আছে — লক চলার সময় উপর" && ok "strict guard is on after the restart" || bad "strict guard is on after the restart"
+fi
 ui find-text "✓ ইমার্জেন্সি কী সেট করা আছে" && ok "key is kept after the restart" || bad "key is kept after the restart"
 ui find-text "লক চালু করুন" && ok "app opens normally after the restart" || bad "app opens normally after the restart"
 shot 18-app-after-restart

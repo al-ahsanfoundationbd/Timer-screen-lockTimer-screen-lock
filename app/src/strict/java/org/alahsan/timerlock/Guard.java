@@ -40,6 +40,9 @@ final class Guard {
 
     static int shadeClosed() { return GuardService.shadeClosed; }
 
+    /** Why the guard closed: a panel it saw, or a lock page that looked covered. For the emulator test. */
+    static String stats() { return " byPanel=" + GuardService.byPanel + " byCover=" + GuardService.byCover; }
+
     static void dump(PrintWriter pw) {
         GuardService g = GuardService.instance;
         if (g != null) g.dumpHost(pw);

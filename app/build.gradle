@@ -56,3 +56,9 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+dependencies {
+    // strict only: one-time permanent permission through the Shizuku app (no computer needed)
+    strictImplementation 'dev.rikka.shizuku:api:13.1.5'
+    strictImplementation 'dev.rikka.shizuku:provider:13.1.5'
+}

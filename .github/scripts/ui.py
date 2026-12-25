@@ -63,6 +63,15 @@ if cmd == "tap-text":            # exact text
     xy = find(lambda n: n.get("text") == args[0])
     if not xy: raise SystemExit("not found: " + args[0])
     tap(xy)
+elif cmd == "tap-any":           # first of several exact texts (e.g. another app's button), no scrolling
+    for _ in range(4):
+        ns = nodes()
+        hit = next((n for t in args for n in ns if (n.get("text") or "") == t), None)
+        if hit is not None:
+            tap(center(hit)); break
+        time.sleep(1.5)
+    else:
+        raise SystemExit("none found: " + ", ".join(args))
 elif cmd == "find-text":         # like has-text, but scrolls the page to look for it
     sys.exit(0 if find(lambda n: args[0] in (n.get("text") or "")) else 1)
 elif cmd == "has-text":

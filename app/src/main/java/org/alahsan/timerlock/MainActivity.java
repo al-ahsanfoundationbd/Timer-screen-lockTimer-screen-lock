@@ -62,8 +62,11 @@ public class MainActivity extends Activity {
     private Button overlayButton;
     private TextView guardStatus;
     private Button guardButton;
+    private TextView permStatus;
+    private Button permButton;
     private TextView batteryStatus;
     private Button batteryButton;
+    private int startRetries;
     private TextView miuiStatus;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private EditText messageField;
@@ -83,9 +86,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        Permanent.onChange(this::refreshPermissions);
         refreshPermissions();
         renderKey();
         updateSummary();
+    }
+
+    @Override
+    protected void onPause() {
+        Permanent.onChange(null);
+        super.onPause();
     }
 
     // ---------- Layout ----------
@@ -139,6 +149,15 @@ public class MainActivity extends Activity {
             guardButton = button("কঠোর সুরক্ষা চালু করুন", true);
             guardButton.setOnClickListener(v -> showGuardHelp());
             c1.addView(guardButton, full());
+
+            TextView pt = bold("একবারেই স্থায়ী অনুমতি — কম্পিউটার ছাড়া (সুপারিশকৃত)");
+            pt.setPadding(0, dp(18), 0, 0);
+            c1.addView(pt);
+            permStatus = status();
+            c1.addView(permStatus, gap(8));
+            permButton = button("স্থায়ী অনুমতি দিন", true);
+            permButton.setOnClickListener(v -> permanentFlow());
+            c1.addView(permButton, full());
         }
 
         TextView bt = bold("ব্যাটারি সীমা বন্ধ (সুপারিশকৃত)");
@@ -265,6 +284,20 @@ public class MainActivity extends Activity {
             guardButton.setVisibility(g || fixing ? View.GONE : View.VISIBLE);
         }
 
+        if (Permanent.SUPPORTED && permStatus != null) {
+            Permanent.Step st = Permanent.step(this);
+            permStatus.setText(st == Permanent.Step.DONE
+                    ? "✓ স্থায়ী অনুমতি দেওয়া আছে — ফোন কঠোর সুরক্ষা থামালেও অ্যাপ নিজেই আবার চালু করে। রিস্টার্ট ও আপডেটের পরেও থাকে, আর কখনো Accessibility-তে যেতে হবে না।"
+                    : st == Permanent.Step.READY || st == Permanent.Step.NEED_ALLOW
+                    ? "Shizuku চালু আছে। নিচের বাটনে চাপ দিন — একবারই।"
+                    : Build.VERSION.SDK_INT < 30
+                    ? "এই ফোনে (Android ১০ বা পুরোনো) কম্পিউটার ছাড়া এটি করা যায় না। কঠোর সুরক্ষা থেমে গেলে উপরের বাটন দিয়ে আবার চালু করুন।"
+                    : "এটি না দিলে ফোন মাঝে মাঝে কঠোর সুরক্ষা থামিয়ে দেয়, তখন আবার Accessibility-তে যেতে হয়। ফোনের ভেতরেই একবার করুন (৫ মিনিট) — এরপর চিরদিন চলবে।");
+            if (st == Permanent.Step.DONE) paintStatus(permStatus, GREEN, GREEN_SOFT);
+            else paintStatus(permStatus, AMBER, AMBER_SOFT);
+            permButton.setVisibility(st == Permanent.Step.DONE || Build.VERSION.SDK_INT < 30 ? View.GONE : View.VISIBLE);
+        }
+
         if (miuiStatus != null) {
             android.content.SharedPreferences sp = getSharedPreferences("setup", MODE_PRIVATE);
             boolean done = sp.getBoolean("miui_auto", false) && sp.getBoolean("miui_other", false);
@@ -316,6 +349,62 @@ public class MainActivity extends Activity {
         open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
     }
 
+    // ---------- One-time permanent permission (Shizuku, no computer) ----------
+    private void permanentFlow() {
+        Permanent.Step st = Permanent.step(this);
+        if (st == Permanent.Step.DONE) { refreshPermissions(); return; }
+        if (st == Permanent.Step.READY || st == Permanent.Step.NEED_ALLOW) {
+            toast("Shizuku জিজ্ঞেস করলে “Allow all the time” চাপুন");
+            permButton.setEnabled(false);
+            Permanent.grant(this, (ok, msg) -> {
+                permButton.setEnabled(true);
+                refreshPermissions();
+                ui.postDelayed(this::refreshPermissions, 1500);
+                AlertDialog d = new AlertDialog.Builder(this)
+                        .setTitle(ok ? "হয়ে গেছে" : "হয়নি")
+                        .setMessage(msg)
+                        .setPositiveButton("ঠিক আছে", null)
+                        .create();
+                dialogBlue(d);
+                d.show();
+            });
+            return;
+        }
+        boolean xiaomi = isXiaomi();
+        String steps = "কম্পিউটার ছাড়াই, ফোনের ভেতরেই একবার করতে হবে (প্রায় ৫ মিনিট)। Wi-Fi-তে যুক্ত থাকুন — ইন্টারনেট না থাকলেও চলবে।\n\n"
+                + "১. নিচের বাটন থেকে বিনামূল্যের “Shizuku” অ্যাপ ইনস্টল করুন।\n\n"
+                + "২. ফোনের Settings → About phone → " + (xiaomi ? "“OS version / MIUI version”" : "“Build number”") + "-এ পরপর ৭ বার চাপুন। “Developer options” চালু হবে।\n\n"
+                + "৩. Settings → " + (xiaomi ? "Additional settings → " : "System → ") + "Developer options → “Wireless debugging” চালু করুন।"
+                + (xiaomi ? " একই পাতায় “USB debugging (Security settings)”-ও চালু করুন।" : "") + "\n\n"
+                + "৪. Shizuku খুলুন → “Pairing” → “Developer options”-এ গিয়ে “Wireless debugging” → “Pair device with pairing code” চাপুন → যে ৬ সংখ্যার কোড দেখাবে, তা Shizuku-র নোটিফিকেশনে লিখুন।\n\n"
+                + "৫. Shizuku-তে ফিরে “Start” চাপুন।\n\n"
+                + "৬. এখানে ফিরে আবার “স্থায়ী অনুমতি দিন” চাপুন, Shizuku জিজ্ঞেস করলে “Allow all the time”।\n\n"
+                + "এরপর অনুমতিটি ফোনে স্থায়ী থাকবে — রিস্টার্ট ও অ্যাপ আপডেটের পরেও। Shizuku মুছে ফেললেও চলবে। শুধু এই অ্যাপ আনইনস্টল করলে আবার করতে হবে।";
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(st == Permanent.Step.NO_SHIZUKU ? "একবারেই স্থায়ী অনুমতি" : "Shizuku চালু করুন")
+                .setMessage(st == Permanent.Step.NO_SHIZUKU ? steps
+                        : "Shizuku ইনস্টল করা আছে, কিন্তু চালু নেই। ফোন রিস্টার্টের পরে এমন হয় — তবে স্থায়ী অনুমতি একবার দেওয়া হয়ে গেলে আর Shizuku লাগবে না।\n\n" + steps.substring(steps.indexOf("২.")))
+                .setNegativeButton("বাতিল", null);
+        if (st == Permanent.Step.NO_SHIZUKU) {
+            b.setPositiveButton("Shizuku ইনস্টল করুন", (x, y) -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + Permanent.SHIZUKU)));
+                } catch (RuntimeException e) {
+                    open(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + Permanent.SHIZUKU)));
+                }
+            });
+        } else {
+            b.setPositiveButton("Shizuku খুলুন", (x, y) -> {
+                Intent i = getPackageManager().getLaunchIntentForPackage(Permanent.SHIZUKU);
+                if (i != null) open(i);
+            });
+            b.setNeutralButton("Developer options", (x, y) -> open(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)));
+        }
+        AlertDialog d = b.create();
+        dialogBlue(d);
+        d.show();
+    }
+
     private void showGuardHelp() {
         if (Guard.repair(this)) {
             toast("অ্যাপ নিজেই কঠোর সুরক্ষা চালু করছে…");
@@ -323,7 +412,7 @@ public class MainActivity extends Activity {
             return;
         }
         boolean stopped = Guard.enabled(this) && !Guard.active();
-        String once = "\n\nএকবারেই স্থায়ী সমাধান (কম্পিউটার লাগবে): USB ডিবাগিং চালু করে কম্পিউটার থেকে একবার এই কমান্ডটি চালান —\nadb shell pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS\nএরপর ফোন সুরক্ষা থামালেও অ্যাপ নিজেই আবার চালু করে নেবে, আর কখনো সেটিংসে যেতে হবে না।";
+        String once = Guard.canSelfFix(this) ? "" : "\n\nআর যেন কখনো এটা করতে না হয়: এই পাতার “একবারেই স্থায়ী অনুমতি” অংশটি একবার সেরে নিন — কম্পিউটার লাগে না।";
         String miui = isXiaomi() ? "\n\nআবার যেন না থামায়: এই পাতার “অটোস্টার্ট চালু করুন” বাটন থেকে অ্যাপটির অটোস্টার্ট চালু করুন।" : "";
         if (stopped) {
             AlertDialog d = new AlertDialog.Builder(this)
@@ -512,6 +601,14 @@ public class MainActivity extends Activity {
         if (ms > MAX_CUSTOM_MIN * MIN) { toast("সর্বোচ্চ ১৪৪০ মিনিট দেওয়া যায়"); return; }
         store.setMessage(messageField.getText().toString());
         long end = System.currentTimeMillis() + ms;
+        if (Guard.SUPPORTED && !(Guard.enabled(this) && Guard.active()) && startRetries < 4 && Guard.repair(this)) {
+            // permanent permission: the app switches its stopped guard back on, then starts the lock
+            startRetries++;
+            toast("কঠোর সুরক্ষা আবার চালু হচ্ছে…");
+            ui.postDelayed(this::confirmStart, 1200);
+            return;
+        }
+        startRetries = 0;
         if (Guard.SUPPORTED && !(Guard.enabled(this) && Guard.active())) {
             // Strict build: never start a lock that the panel could be pulled down over.
             toast("আগে “কঠোর সুরক্ষা” চালু করুন — না হলে উপর থেকে টেনে নামানো যায়");

@@ -92,9 +92,9 @@ public class OverlayService extends Service {
     /** Plain-text state for `adb shell dumpsys activity service ...`, used by the automated emulator test. */
     @Override
     protected void dump(FileDescriptor fd, PrintWriter pw, String[] args) {
-        pw.println("LOCKFRONT resumed=" + LockActivity.resumed);
+        pw.println("LOCKFRONT resumed=" + LockActivity.resumed + " focused=" + LockActivity.focused);
         pw.println("LOCKMODE " + (Guard.active() ? "strict" : "overlay"));
-        pw.println("LOCKGUARD supported=" + Guard.SUPPORTED + " active=" + Guard.active() + " shadeClosed=" + Guard.shadeClosed());
+        pw.println("LOCKGUARD supported=" + Guard.SUPPORTED + " active=" + Guard.active() + " shadeClosed=" + Guard.shadeClosed() + Guard.stats() + " selfFix=" + Guard.canSelfFix(this));
         if (Guard.active()) Guard.dump(pw);
         else if (host != null) host.dump(pw);
     }
