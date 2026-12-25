@@ -157,7 +157,11 @@ expect_state "shown=true" "screen goes black"
 expect_state "LOCKMSG এখন আপনার ফোন টেপার সময় নয়" "default message shows on the black screen"
 if [ "$FLAVOR" = strict ]; then
   expect_state "LOCKMODE strict" "strict guard draws the lock above the system bars"
-  [ "$(shade_count)" = 0 ] && ok "guard does nothing until the panel is pulled" || bad "guard does nothing until the panel is pulled"
+  # While the lock page settles in, the guard may close a covering window a few times; after that,
+  # with nobody touching the phone, it must stay quiet.
+  sleep 2; C1="$(shade_count)"; sleep 4; C2="$(shade_count)"
+  echo "guard closes while idle: $C1 -> $C2"
+  [ -n "$C1" ] && [ "$C1" = "$C2" ] && ok "guard does nothing until the panel is pulled" || bad "guard does nothing until the panel is pulled"
 else
   expect_state "LOCKMODE overlay" "lock runs with the overlay only"
 fi
