@@ -27,6 +27,12 @@ final class Guard {
     /** Whether the guard is running right now and drawing the lock window. */
     static boolean active() { return GuardService.instance != null; }
 
+    /** The lock page lost focus: let the guard close the panel at once. */
+    static void poke() {
+        GuardService g = GuardService.instance;
+        if (g != null) g.poke();
+    }
+
     static int shadeClosed() { return GuardService.shadeClosed; }
 
     static void dump(PrintWriter pw) {

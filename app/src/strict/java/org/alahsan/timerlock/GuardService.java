@@ -30,6 +30,9 @@ public class GuardService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable watch = this::watchTick;
     private final Runnable onBus = this::onLockChanged;
+    private final Runnable recheck = () -> {
+        if (store != null && store.isLocked() && shadeOpen()) closeShade();
+    };
     private LockStore store;
     private LockHost host;
 
@@ -44,19 +47,67 @@ public class GuardService extends AccessibilityService {
         onLockChanged();
     }
 
+    /** How often the guard looks for an open panel during a lock. */
+    private static final long WATCH_MS = 100;
+    /** The lock page has been covered this long (panel pulled down): close whatever covers it. */
+    private static final long COVERED_MS = 300;
+    private int ticks;
+    private long unfocusedSince;
+
     private void onLockChanged() {
         if (host == null) return;
+        // Start every lock from a clean state, so the second, third ... lock is guarded exactly like the first.
+        handler.removeCallbacksAndMessages(null);
+        unfocusedSince = 0;
+        ticks = 0;
         host.check();
-        handler.removeCallbacks(watch);
-        if (store.isLocked()) handler.postDelayed(watch, 400);
+        if (store.isLocked()) {
+            host.ensureShown();
+            handler.postDelayed(watch, WATCH_MS);
+        }
     }
 
-    /** Safety net for phones that do not report the panel opening as an event. */
+    /**
+     * Runs every 100 ms for the whole lock: closes the panel, keeps the black window attached and
+     * the lock page in front. Does not depend on the phone reporting the panel as an event.
+     */
     private void watchTick() {
         if (store == null || !store.isLocked()) return;
-        if (shadeOpen()) closeShade();
+        if (shadeOpen()) {
+            closeShade();
+        } else if (coveredTooLong()) {
+            closeShade(); // something the window list does not show is lying over the lock page
+        }
+        if (++ticks % 10 == 0 && host != null) host.ensureShown(); // about once a second
         LockFront.ensure(this);
-        handler.postDelayed(watch, 400);
+        handler.postDelayed(watch, WATCH_MS);
+    }
+
+    /** The lock page is open but lost focus (the panel is over it) for longer than COVERED_MS. */
+    private boolean coveredTooLong() {
+        if (!LockActivity.resumed || !LockActivity.hadFocus || LockActivity.focused || keyguardOn()) {
+            unfocusedSince = 0;
+            return false;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (unfocusedSince == 0) unfocusedSince = now;
+        return now - unfocusedSince >= COVERED_MS;
+    }
+
+    /** Called by the lock page the moment it loses focus, which is what pulling the panel down does. */
+    void poke() {
+        if (store == null || !store.isLocked()) return;
+        if (shadeOpen()) closeShade();
+        for (long d : new long[]{60, 150, 320, 600}) {
+            handler.postDelayed(() -> {
+                if (store.isLocked() && (shadeOpen() || coveredTooLong())) closeShade();
+            }, d);
+        }
+    }
+
+    private boolean keyguardOn() {
+        android.app.KeyguardManager km = getSystemService(android.app.KeyguardManager.class);
+        return km != null && km.isKeyguardLocked();
     }
 
     @Override
@@ -64,7 +115,12 @@ public class GuardService extends AccessibilityService {
         if (store == null || !store.isLocked() || e == null) return;
         CharSequence pkg = e.getPackageName();
         if (pkg != null && SYSTEM_UI.contentEquals(pkg)) {
+            // any System UI window or content change during a lock: the panel may be coming down
             if (shadeOpen()) closeShade();
+            else {
+                handler.removeCallbacks(recheck);
+                handler.postDelayed(recheck, 80);
+            }
         } else if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != null
                 && !getPackageName().contentEquals(pkg)) {
             // home screen, recents or another app came to the front: put the lock back at once
@@ -76,8 +132,7 @@ public class GuardService extends AccessibilityService {
 
     /** True when a System UI window (notification panel, quick settings) covers a large part of the screen. */
     private boolean shadeOpen() {
-        android.app.KeyguardManager km = getSystemService(android.app.KeyguardManager.class);
-        if (km != null && km.isKeyguardLocked()) return false; // the phone's own lock screen, not the panel
+        if (keyguardOn()) return false; // the phone's own lock screen, not the panel
         List<AccessibilityWindowInfo> ws;
         try {
             ws = getWindows();
@@ -97,7 +152,9 @@ public class GuardService extends AccessibilityService {
                 if (root != null) pkg = root.getPackageName();
             } catch (RuntimeException ignored) {
             }
-            if (pkg != null && SYSTEM_UI.contentEquals(pkg)) return true;
+            // Some phones hide the panel's content from the window list for a moment (root is null);
+            // a large system window over the lock is treated as the panel all the same.
+            if (pkg == null || SYSTEM_UI.contentEquals(pkg)) return true;
         }
         return false;
     }
@@ -109,10 +166,11 @@ public class GuardService extends AccessibilityService {
         }
         if (!done) performGlobalAction(GLOBAL_ACTION_BACK);
         shadeClosed++;
+        unfocusedSince = 0;
         // A fast second swipe can reopen it; check again shortly.
         handler.postDelayed(() -> {
             if (store.isLocked() && shadeOpen()) closeShade();
-        }, 250);
+        }, 120);
     }
 
     void dumpHost(PrintWriter pw) {

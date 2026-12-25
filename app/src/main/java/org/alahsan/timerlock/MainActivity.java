@@ -226,9 +226,11 @@ public class MainActivity extends Activity {
         overlayButton.setVisibility(ov ? View.GONE : View.VISIBLE);
 
         if (Guard.SUPPORTED) {
-            boolean g = Guard.enabled(this);
+            boolean on = Guard.enabled(this);
+            boolean g = on && Guard.active();
             guardStatus.setText(g ? "✓ চালু আছে — লক চলার সময় উপর থেকে নোটিফিকেশন বা কুইক সেটিংস নামানো যাবে না, স্ট্যাটাস বার ও নিচের বারও কালো থাকবে।"
-                    : "বন্ধ। এটি ছাড়াও লক কাজ করে, কিন্তু উপর থেকে নোটিফিকেশন প্যানেল নামানো যাবে।");
+                    : on ? "চালু দেখাচ্ছে, কিন্তু ফোন সুরক্ষাটি থামিয়ে দিয়েছে। Accessibility-তে গিয়ে একবার বন্ধ করে আবার চালু করুন। এটি চালু না হলে লক শুরু হবে না।"
+                    : "বন্ধ। এটি চালু না করলে লক শুরু হবে না, কারণ তখন উপর থেকে নোটিফিকেশন প্যানেল নামানো যায়।");
             if (g) paintStatus(guardStatus, GREEN, GREEN_SOFT);
             else paintStatus(guardStatus, AMBER, AMBER_SOFT);
             guardButton.setVisibility(g ? View.GONE : View.VISIBLE);
@@ -419,8 +421,14 @@ public class MainActivity extends Activity {
         if (ms > MAX_CUSTOM_MIN * MIN) { toast("সর্বোচ্চ ১৪৪০ মিনিট দেওয়া যায়"); return; }
         store.setMessage(messageField.getText().toString());
         long end = System.currentTimeMillis() + ms;
-        String guardNote = Guard.SUPPORTED && !Guard.enabled(this)
-                ? "\n\n⚠ কঠোর সুরক্ষা বন্ধ আছে, তাই উপর থেকে নোটিফিকেশন প্যানেল নামানো যাবে।" : "";
+        if (Guard.SUPPORTED && !(Guard.enabled(this) && Guard.active())) {
+            // Strict build: never start a lock that the panel could be pulled down over.
+            toast("আগে “কঠোর সুরক্ষা” চালু করুন — না হলে উপর থেকে টেনে নামানো যায়");
+            refreshPermissions();
+            showGuardHelp();
+            return;
+        }
+        String guardNote = "";
         AlertDialog dd = new AlertDialog.Builder(this)
                 .setTitle("লক চালু করবেন?")
                 .setMessage(endText(end) + " পর্যন্ত ফোনের স্ক্রিন কালো থাকবে, কিছুই কাজ করবে না।\n\nআগে খুলতে হলে উপরের ডানে গিয়ার আইকনে চাপ দিয়ে ইমার্জেন্সি কী দিন। কী হারালে ফোন রিস্টার্ট দিন।" + guardNote)

@@ -46,10 +46,30 @@ gestures() { # $1 = round label
   adb shell input swipe 950 2395 150 2395 250; sleep 1;   expect_front "[$r] bottom bar swipe left (switch app): lock comes back"
   adb shell input swipe 540 2399 540 1300 150; sleep 1;   expect_front "[$r] swipe up (home gesture): lock comes back"
   adb shell input swipe 540 2399 540 1500 1500; sleep 1;  expect_front "[$r] swipe up and hold (recents gesture): lock comes back"
+  local before; before="$(shade_count)"
   adb shell input swipe 540 2 540 1600 250; sleep 1
   adb shell input swipe 540 2 540 1600 250; sleep 0.4
   adb shell input swipe 540 2 540 1600 250; sleep 2;      expect_front "[$r] swipes from the top: lock stays"
+  if [ "$FLAVOR" = strict ]; then
+    shade_closed_now "[$r] panel after 3 swipes from the top"
+    # many fast pulls in a row, one slow pull, and a two-finger pull (quick settings)
+    local k; for k in $(seq 1 12); do adb shell input swipe $((200 + k * 50)) 2 540 1800 120; sleep 0.15; done
+    sleep 1.5; shade_closed_now "[$r] panel after 12 fast pulls in a row"
+    adb shell input swipe 540 2 540 2000 2500; sleep 1.5; shade_closed_now "[$r] panel after one slow pull"
+    adb shell cmd statusbar expand-settings; sleep 1.5;   shade_closed_now "[$r] quick settings opened by the system"
+    adb shell cmd statusbar expand-notifications; sleep 1.5; shade_closed_now "[$r] notification panel opened by the system"
+    local after; after="$(shade_count)"; echo "[$r] panel closed $before -> $after"
+    [ "${after:-0}" -gt "${before:-0}" ] && ok "[$r] guard closed the panel on this lock too" || bad "[$r] guard closed the panel on this lock too"
+  else
+    # basic: Android lets only the strict guard close the panel; close it so the next steps can tap the lock
+    adb shell cmd statusbar collapse; sleep 1
+  fi
+  expect_front "[$r] lock page back in front after the pulls"
   expect_state "shown=true" "[$r] black screen still on after every gesture"
+}
+shade_open() { adb shell dumpsys window | grep -qE "mCurrentFocus=.*NotificationShade|mFocusedWindow=.*NotificationShade"; }
+shade_closed_now() { # $1 = label; the panel must not be left open
+  if shade_open; then bad "$1: panel closed"; else ok "$1: panel closed"; fi
 }
 wake() {
   adb shell input keyevent KEYCODE_WAKEUP; adb shell wm dismiss-keyguard; adb shell input keyevent 82

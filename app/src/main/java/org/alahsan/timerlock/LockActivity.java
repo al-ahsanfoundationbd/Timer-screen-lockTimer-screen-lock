@@ -24,6 +24,10 @@ import android.widget.TextView;
  */
 public class LockActivity extends Activity {
     static volatile boolean resumed;
+    /** False while something (the notification panel) lies over the lock page. */
+    static volatile boolean focused;
+    /** The lock page has had focus at least once, so a later loss of focus means it was covered. */
+    static volatile boolean hadFocus;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable bus = this::refresh;
@@ -34,6 +38,8 @@ public class LockActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         store = new LockStore(this);
+        focused = false;
+        hadFocus = false;
         if (!store.isLocked()) {
             finish();
             return;
@@ -119,7 +125,27 @@ public class LockActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) hideBars();
+        focused = hasFocus;
+        if (hasFocus) {
+            hadFocus = true;
+            hideBars();
+            return;
+        }
+        if (store == null || !store.isLocked()) return;
+        // Pulling the notification panel / quick settings down takes focus from the lock page.
+        Guard.poke();
+        closeSystemDialogs();
+        handler.postDelayed(this::closeSystemDialogs, 150);
+    }
+
+    /** Android 11 and older let an app close the panel this way; newer phones need the strict guard. */
+    @SuppressWarnings("deprecation")
+    private void closeSystemDialogs() {
+        if (Build.VERSION.SDK_INT >= 31 || focused || store == null || !store.isLocked()) return;
+        try {
+            sendBroadcast(new android.content.Intent(android.content.Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
+        } catch (RuntimeException ignored) {
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -140,6 +166,8 @@ public class LockActivity extends Activity {
         LockBus.remove(bus);
         handler.removeCallbacksAndMessages(null);
         resumed = false;
+        focused = false;
+        hadFocus = false;
         super.onDestroy();
     }
 }

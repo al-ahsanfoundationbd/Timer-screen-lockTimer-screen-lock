@@ -83,6 +83,27 @@ final class LockHost {
         }
     }
 
+    /**
+     * Makes sure the black window is really on screen during a lock. Some phones quietly remove
+     * an overlay; this puts it back so every lock stays fully covered.
+     */
+    void ensureShown() {
+        if (!store.isLocked() || (showWhen != null && !showWhen.getAsBoolean())) return;
+        if (overlay == null) {
+            show();
+            return;
+        }
+        try {
+            wm.updateViewLayout(overlay, lp); // throws when the window manager no longer has the view
+        } catch (RuntimeException e) {
+            overlay = null;
+            pad = null;
+            gear = null;
+            messageView = null;
+            show();
+        }
+    }
+
     void destroy() {
         LockBus.remove(busListener);
         handler.removeCallbacks(tick);

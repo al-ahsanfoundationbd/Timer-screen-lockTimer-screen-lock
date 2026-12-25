@@ -14,6 +14,8 @@ final class Guard {
 
     static boolean active() { return false; }
 
+    static void poke() { }
+
     static int shadeClosed() { return 0; }
 
     static void dump(PrintWriter pw) { }
