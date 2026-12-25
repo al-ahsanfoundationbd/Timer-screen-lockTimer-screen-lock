@@ -63,6 +63,8 @@ if cmd == "tap-text":            # exact text
     xy = find(lambda n: n.get("text") == args[0])
     if not xy: raise SystemExit("not found: " + args[0])
     tap(xy)
+elif cmd == "find-text":         # like has-text, but scrolls the page to look for it
+    sys.exit(0 if find(lambda n: args[0] in (n.get("text") or "")) else 1)
 elif cmd == "has-text":
     sys.exit(0 if find(lambda n: args[0] in (n.get("text") or ""), scroll=False) else 1)
 elif cmd == "tap-edit":          # n-th text field currently on screen

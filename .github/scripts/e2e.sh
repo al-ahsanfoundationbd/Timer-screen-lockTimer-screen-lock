@@ -156,8 +156,9 @@ sleep 10
 expect_gone "restart ends the lock"
 shot 17-after-restart
 adb shell am start -n $PKG/.MainActivity; sleep 3
-ui has-text "লক চালু করুন" && ok "app opens normally after the restart" || bad "app opens normally after the restart"
-ui has-text "✓ ইমার্জেন্সি কী তৈরি করা আছে" && ok "key is kept after the restart" || bad "key is kept after the restart"
+ui find-text "লক চালু করুন" && ok "app opens normally after the restart" || bad "app opens normally after the restart"
+adb shell am start -n $PKG/.MainActivity; sleep 2
+ui find-text "✓ ইমার্জেন্সি কী তৈরি করা আছে" && ok "key is kept after the restart" || bad "key is kept after the restart"
 shot 18-app-after-restart
 
 echo "==== $FLAVOR: $FAILS failed check(s) ===="
