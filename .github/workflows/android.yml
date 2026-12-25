@@ -1,0 +1,140 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  VERSION: '1.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare signing key
+        env:
+          KS_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/release.jks"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$KS"
+          else
+            echo "::warning::Signing secrets are not set; using a one-time key. Installing a later build over this one will need an uninstall first."
+            KS_PASS="$(openssl rand -hex 16)"; KEY_PASS="$KS_PASS"; KEY_ALIAS=timerlock
+            echo "::add-mask::$KS_PASS"
+            keytool -genkeypair -keystore "$KS" -storetype PKCS12 -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass "$KS_PASS" -keypass "$KEY_PASS" -dname "CN=Al Ahsan Foundation, C=BD"
+          fi
+          {
+            echo "SIGNING_KEYSTORE=$KS"
+            echo "SIGNING_STORE_PASSWORD=$KS_PASS"
+            echo "SIGNING_KEY_ALIAS=$KEY_ALIAS"
+            echo "SIGNING_KEY_PASSWORD=$KEY_PASS"
+          } >> "$GITHUB_ENV"
+
+      - name: Build release APKs (strict + basic)
+        run: gradle assembleStrictRelease assembleBasicRelease --no-daemon --stacktrace
+
+      - name: Check signatures and permissions
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          mkdir -p out
+          for F in strict basic; do
+            APK=app/build/outputs/apk/$F/release/app-$F-release.apk
+            test -f "$APK"
+            "$BT/apksigner" verify --verbose "$APK"
+            cp "$APK" "out/timer-screen-lock-$F-v$VERSION.apk"
+          done
+          if "$BT/aapt2" dump xmltree --file AndroidManifest.xml out/timer-screen-lock-basic-v$VERSION.apk | grep -E "BIND_ACCESSIBILITY_SERVICE"; then
+            echo "::error::The basic APK must not contain the accessibility service"; exit 1
+          fi
+          "$BT/aapt2" dump xmltree --file AndroidManifest.xml out/timer-screen-lock-strict-v$VERSION.apk | grep -q BIND_ACCESSIBILITY_SERVICE
+          ls -la out
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: timer-screen-lock-apks
+          path: out/*.apk
+          if-no-files-found: error
+
+  emulator-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [strict, basic]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: timer-screen-lock-apks
+          path: out
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the ${{ matrix.flavor }} APK on an Android 14 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash .github/scripts/e2e.sh out/timer-screen-lock-${{ matrix.flavor }}-v${{ env.VERSION }}.apk ${{ matrix.flavor }}
+
+      - name: Upload test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-test-screenshots-${{ matrix.flavor }}
+          path: e2e-shots-${{ matrix.flavor }}/
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, emulator-test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: timer-screen-lock-apks
+          path: out
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VERSION.${{ github.run_number }}"
+          gh release create "$TAG" out/*.apk \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "টাইমার স্ক্রিন লক $TAG" \
+            --notes "এমুলেটরে পরীক্ষিত release APK।
+
+          - timer-screen-lock-strict-v$VERSION.apk — পূর্ণ সংস্করণ: উপর থেকে নোটিফিকেশন প্যানেল নামানোও বন্ধ থাকে (কঠোর সুরক্ষা)।
+          - timer-screen-lock-basic-v$VERSION.apk — Google Play Protect যদি পূর্ণ সংস্করণ ইনস্টল করতে না দেয়, তখন এটি দিন।"
