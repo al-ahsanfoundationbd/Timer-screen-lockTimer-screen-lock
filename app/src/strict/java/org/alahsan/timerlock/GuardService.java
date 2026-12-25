@@ -30,9 +30,7 @@ public class GuardService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable watch = this::watchTick;
     private final Runnable onBus = this::onLockChanged;
-    private final Runnable recheck = () -> {
-        if (store != null && store.isLocked() && shadeOpen()) closeShade();
-    };
+    private final Runnable recheck = this::recheckShade;
     private LockStore store;
     private LockHost host;
 
@@ -103,6 +101,10 @@ public class GuardService extends AccessibilityService {
                 if (store.isLocked() && (shadeOpen() || coveredTooLong())) closeShade();
             }, d);
         }
+    }
+
+    private void recheckShade() {
+        if (store != null && store.isLocked() && shadeOpen()) closeShade();
     }
 
     private boolean keyguardOn() {
