@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing comes from the CI environment (GitHub Actions secrets); nothing secret is stored in the repo.
+def keystorePath = System.getenv('SIGNING_KEYSTORE')
+
+android {
+    namespace 'org.alahsan.timerlock'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'org.alahsan.timerlock'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    // strict: adds an accessibility service that closes the notification panel / quick settings
+    //         and draws the black screen above the status bar and navigation bar.
+    // basic:  no accessibility service (for phones where Play Protect blocks the strict APK).
+    flavorDimensions 'mode'
+    productFlavors {
+        strict { dimension 'mode' }
+        basic { dimension 'mode' }
+    }
+
+    signingConfigs {
+        if (keystorePath) {
+            release {
+                storeFile file(keystorePath)
+                storePassword System.getenv('SIGNING_STORE_PASSWORD')
+                keyAlias System.getenv('SIGNING_KEY_ALIAS')
+                keyPassword System.getenv('SIGNING_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystorePath) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    lint {
+        abortOnError false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
