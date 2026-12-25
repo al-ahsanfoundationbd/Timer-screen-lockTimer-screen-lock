@@ -64,6 +64,8 @@ public class MainActivity extends Activity {
     private Button guardButton;
     private TextView batteryStatus;
     private Button batteryButton;
+    private TextView miuiStatus;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private EditText messageField;
     private LinearLayout keyBox;
     private final List<Button> chips = new ArrayList<>();
@@ -149,6 +151,28 @@ public class MainActivity extends Activity {
                 Uri.parse("package:" + getPackageName()))));
         c1.addView(batteryButton, full());
 
+        if (isXiaomi()) {
+            TextView mt = bold("Xiaomi / Redmi / POCO: অটোস্টার্ট চালু (আবশ্যক)");
+            mt.setPadding(0, dp(18), 0, 0);
+            c1.addView(mt);
+            miuiStatus = status();
+            c1.addView(miuiStatus, gap(8));
+            Button auto = button("অটোস্টার্ট চালু করুন", true);
+            auto.setOnClickListener(v -> {
+                getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("miui_auto", true).apply();
+                toast("“" + getString(R.string.app_name) + "”-এর সুইচটি চালু করুন");
+                openMiui("com.miui.permcenter.autostart.AutoStartManagementActivity", null);
+            });
+            c1.addView(auto, full());
+            Button other = button("অন্যান্য অনুমতি (পপ-আপ ও লক স্ক্রিন)", false);
+            other.setOnClickListener(v -> {
+                getSharedPreferences("setup", MODE_PRIVATE).edit().putBoolean("miui_other", true).apply();
+                toast("“Display pop-up windows while running in background” ও “Show on Lock screen” চালু করুন");
+                openMiui("com.miui.permcenter.permissions.PermissionsEditorActivity", "extra_pkgname");
+            });
+            c1.addView(other, full());
+        }
+
         // 2. Emergency key
         LinearLayout c2 = card(root, "২. ইমার্জেন্সি কী");
         keyBox = new LinearLayout(this);
@@ -228,12 +252,26 @@ public class MainActivity extends Activity {
         if (Guard.SUPPORTED) {
             boolean on = Guard.enabled(this);
             boolean g = on && Guard.active();
-            guardStatus.setText(g ? "✓ চালু আছে — লক চলার সময় উপর থেকে নোটিফিকেশন বা কুইক সেটিংস নামানো যাবে না, স্ট্যাটাস বার ও নিচের বারও কালো থাকবে।"
-                    : on ? "চালু দেখাচ্ছে, কিন্তু ফোন সুরক্ষাটি থামিয়ে দিয়েছে। Accessibility-তে গিয়ে একবার বন্ধ করে আবার চালু করুন। এটি চালু না হলে লক শুরু হবে না।"
+            boolean fixing = !g && Guard.repair(this); // one-time computer grant: the app fixes it by itself
+            if (fixing) ui.postDelayed(this::refreshPermissions, 1500);
+            String auto = Guard.canSelfFix(this) ? "\n✓ স্বয়ংক্রিয় মেরামত চালু — ফোন থামালেও অ্যাপ নিজেই আবার চালু করবে।" : "";
+            guardStatus.setText(g ? "✓ চালু আছে — লক চলার সময় উপর থেকে নোটিফিকেশন বা কুইক সেটিংস নামানো যাবে না, স্ট্যাটাস বার ও নিচের বারও কালো থাকবে।" + auto
+                    : fixing ? "ফোন সুরক্ষাটি থামিয়ে দিয়েছিল — অ্যাপ নিজেই আবার চালু করছে…"
+                    : on ? "চালু দেখাচ্ছে, কিন্তু ফোন সুরক্ষাটি থামিয়ে দিয়েছে। নিচের বাটনে চাপ দিয়ে সুইচটি একবার বন্ধ করে আবার চালু করুন। এটি চালু না হলে লক শুরু হবে না।"
                     : "বন্ধ। এটি চালু না করলে লক শুরু হবে না, কারণ তখন উপর থেকে নোটিফিকেশন প্যানেল নামানো যায়।");
             if (g) paintStatus(guardStatus, GREEN, GREEN_SOFT);
             else paintStatus(guardStatus, AMBER, AMBER_SOFT);
-            guardButton.setVisibility(g ? View.GONE : View.VISIBLE);
+            guardButton.setText(on ? "সুরক্ষা আবার চালু করুন" : "কঠোর সুরক্ষা চালু করুন");
+            guardButton.setVisibility(g || fixing ? View.GONE : View.VISIBLE);
+        }
+
+        if (miuiStatus != null) {
+            android.content.SharedPreferences sp = getSharedPreferences("setup", MODE_PRIVATE);
+            boolean done = sp.getBoolean("miui_auto", false) && sp.getBoolean("miui_other", false);
+            miuiStatus.setText(done ? "✓ খোলা হয়েছে। সুইচগুলো চালু আছে কি না একবার দেখে নিন — বন্ধ থাকলে ফোন কঠোর সুরক্ষা থামিয়ে দেয়।"
+                    : "এই ফোন অটোস্টার্ট বন্ধ থাকলে কঠোর সুরক্ষা নিজে থেকে থামিয়ে দেয়। নিচের দুটি বাটনে চাপ দিয়ে এই অ্যাপের সুইচগুলো চালু করুন — একবারই করতে হবে।");
+            if (done) paintStatus(miuiStatus, GREEN, GREEN_SOFT);
+            else paintStatus(miuiStatus, AMBER, AMBER_SOFT);
         }
 
         PowerManager pm = getSystemService(PowerManager.class);
@@ -245,16 +283,69 @@ public class MainActivity extends Activity {
         batteryButton.setVisibility(free ? View.GONE : View.VISIBLE);
     }
 
+    private static boolean isXiaomi() {
+        String m = (Build.MANUFACTURER + " " + Build.BRAND).toLowerCase(Locale.ROOT);
+        return m.contains("xiaomi") || m.contains("redmi") || m.contains("poco");
+    }
+
+    /** Opens a page of Xiaomi's Security app; falls back to this app's info page. */
+    private void openMiui(String activity, String pkgExtra) {
+        Intent i = new Intent();
+        i.setClassName("com.miui.securitycenter", activity);
+        if (pkgExtra != null) i.putExtra(pkgExtra, getPackageName());
+        try {
+            startActivity(i);
+            return;
+        } catch (RuntimeException ignored) {
+        }
+        open(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+    }
+
+    /** The guard's own switch page when the phone supports it, otherwise the Accessibility list. */
+    private void openGuardSettings() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            Intent i = new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS");
+            i.putExtra(Intent.EXTRA_COMPONENT_NAME,
+                    new android.content.ComponentName(getPackageName(), getPackageName() + ".GuardService").flattenToString());
+            try {
+                startActivity(i);
+                return;
+            } catch (RuntimeException ignored) {
+            }
+        }
+        open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    }
+
     private void showGuardHelp() {
+        if (Guard.repair(this)) {
+            toast("অ্যাপ নিজেই কঠোর সুরক্ষা চালু করছে…");
+            ui.postDelayed(this::refreshPermissions, 1500);
+            return;
+        }
+        boolean stopped = Guard.enabled(this) && !Guard.active();
+        String once = "\n\nএকবারেই স্থায়ী সমাধান (কম্পিউটার লাগবে): USB ডিবাগিং চালু করে কম্পিউটার থেকে একবার এই কমান্ডটি চালান —\nadb shell pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS\nএরপর ফোন সুরক্ষা থামালেও অ্যাপ নিজেই আবার চালু করে নেবে, আর কখনো সেটিংসে যেতে হবে না।";
+        String miui = isXiaomi() ? "\n\nআবার যেন না থামায়: এই পাতার “অটোস্টার্ট চালু করুন” বাটন থেকে অ্যাপটির অটোস্টার্ট চালু করুন।" : "";
+        if (stopped) {
+            AlertDialog d = new AlertDialog.Builder(this)
+                    .setTitle("সুরক্ষা আবার চালু করুন")
+                    .setMessage("ফোন কঠোর সুরক্ষাটি থামিয়ে দিয়েছে (সাধারণত অ্যাপ আপডেট বা ব্যাটারি সেভারের পরে হয়)।\n\nপরের পাতায় “" + Guard.label(this)
+                            + "”-এর সুইচটি একবার বন্ধ করুন, তারপর আবার চালু করুন।" + miui + once)
+                    .setNegativeButton("বাতিল", null)
+                    .setPositiveButton("সেটিংস খুলুন", (x, y) -> openGuardSettings())
+                    .create();
+            dialogBlue(d);
+            d.show();
+            return;
+        }
         String extra = Build.VERSION.SDK_INT >= 33
                 ? "\n\nসুইচটি ধূসর হয়ে থাকলে বা “Restricted setting” দেখালে: ফোনের Settings → Apps → “" + getString(R.string.app_name) + "” → উপরের ডানে ⋮ → “Allow restricted settings” চাপুন, তারপর আবার এখানে আসুন।"
                 : "";
         AlertDialog d = new AlertDialog.Builder(this)
                 .setTitle("কঠোর সুরক্ষা চালু করুন")
                 .setMessage("পরের পাতায় “Installed apps / ডাউনলোড করা অ্যাপ” থেকে “" + Guard.label(this)
-                        + "” খুলে সুইচটি চালু করুন।\n\nএটি শুধু লক চলার সময় নোটিফিকেশন প্যানেল বন্ধ রাখে; কোনো লেখা পড়ে না, কোথাও কিছু পাঠায় না।" + extra)
+                        + "” খুলে সুইচটি চালু করুন।\n\nএটি শুধু লক চলার সময় নোটিফিকেশন প্যানেল বন্ধ রাখে; কোনো লেখা পড়ে না, কোথাও কিছু পাঠায় না।" + extra + miui + once)
                 .setNegativeButton("বাতিল", null)
-                .setPositiveButton("সেটিংস খুলুন", (x, y) -> open(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                .setPositiveButton("সেটিংস খুলুন", (x, y) -> openGuardSettings())
                 .create();
         dialogBlue(d);
         d.show();

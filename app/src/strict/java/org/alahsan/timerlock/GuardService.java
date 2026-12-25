@@ -38,11 +38,15 @@ public class GuardService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         store = new LockStore(this);
-        host = new LockHost(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null, null);
         instance = this;
-        LockBus.add(onBus);
-        LockBus.changed(); // the overlay service hands its window over to this one
-        onLockChanged();
+        try {
+            host = new LockHost(this, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null, null);
+            LockBus.add(onBus);
+            LockBus.changed(); // the overlay service hands its window over to this one
+            onLockChanged();
+        } catch (RuntimeException ignored) {
+            // never crash, see watchTick
+        }
     }
 
     /** How often the guard looks for an open panel during a lock. */
@@ -53,6 +57,14 @@ public class GuardService extends AccessibilityService {
     private long unfocusedSince;
 
     private void onLockChanged() {
+        try {
+            lockChanged();
+        } catch (RuntimeException ignored) {
+            // never crash, see watchTick
+        }
+    }
+
+    private void lockChanged() {
         if (host == null) return;
         // Start every lock from a clean state, so the second, third ... lock is guarded exactly like the first.
         handler.removeCallbacksAndMessages(null);
@@ -71,14 +83,19 @@ public class GuardService extends AccessibilityService {
      */
     private void watchTick() {
         if (store == null || !store.isLocked()) return;
-        if (shadeOpen()) {
-            closeShade();
-        } else if (coveredTooLong()) {
-            closeShade(); // something the window list does not show is lying over the lock page
+        try {
+            if (shadeOpen()) {
+                closeShade();
+            } else if (coveredTooLong()) {
+                closeShade(); // something the window list does not show is lying over the lock page
+            }
+            if (++ticks % 10 == 0 && host != null) host.ensureShown(); // about once a second
+            LockFront.ensure(this);
+        } catch (RuntimeException ignored) {
+            // never crash: the phone keeps a crashed guard "on" in settings but stops running it
+        } finally {
+            handler.postDelayed(watch, WATCH_MS);
         }
-        if (++ticks % 10 == 0 && host != null) host.ensureShown(); // about once a second
-        LockFront.ensure(this);
-        handler.postDelayed(watch, WATCH_MS);
     }
 
     /** The lock page is open but lost focus (the panel is over it) for longer than COVERED_MS. */
@@ -98,13 +115,19 @@ public class GuardService extends AccessibilityService {
         if (shadeOpen()) closeShade();
         for (long d : new long[]{60, 150, 320, 600}) {
             handler.postDelayed(() -> {
-                if (store.isLocked() && (shadeOpen() || coveredTooLong())) closeShade();
+                try {
+                    if (store.isLocked() && (shadeOpen() || coveredTooLong())) closeShade();
+                } catch (RuntimeException ignored) {
+                }
             }, d);
         }
     }
 
     private void recheckShade() {
-        if (store != null && store.isLocked() && shadeOpen()) closeShade();
+        try {
+            if (store != null && store.isLocked() && shadeOpen()) closeShade();
+        } catch (RuntimeException ignored) {
+        }
     }
 
     private boolean keyguardOn() {
@@ -114,6 +137,14 @@ public class GuardService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
+        try {
+            handleEvent(e);
+        } catch (RuntimeException ignored) {
+            // never crash, see watchTick
+        }
+    }
+
+    private void handleEvent(AccessibilityEvent e) {
         if (store == null || !store.isLocked() || e == null) return;
         CharSequence pkg = e.getPackageName();
         if (pkg != null && SYSTEM_UI.contentEquals(pkg)) {
@@ -171,7 +202,10 @@ public class GuardService extends AccessibilityService {
         unfocusedSince = 0;
         // A fast second swipe can reopen it; check again shortly.
         handler.postDelayed(() -> {
-            if (store.isLocked() && shadeOpen()) closeShade();
+            try {
+                if (store.isLocked() && shadeOpen()) closeShade();
+            } catch (RuntimeException ignored) {
+            }
         }, 120);
     }
 
@@ -204,7 +238,10 @@ public class GuardService extends AccessibilityService {
         if (instance == this) instance = null;
         handler.removeCallbacksAndMessages(null);
         LockBus.remove(onBus);
-        if (host != null) host.destroy();
+        try {
+            if (host != null) host.destroy();
+        } catch (RuntimeException ignored) {
+        }
         host = null;
         LockBus.changed(); // the overlay service takes the black window back
     }

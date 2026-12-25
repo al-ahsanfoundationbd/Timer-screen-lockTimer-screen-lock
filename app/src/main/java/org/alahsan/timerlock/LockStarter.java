@@ -33,6 +33,7 @@ public class LockStarter extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
         Context app = c.getApplicationContext();
+        Guard.repair(app); // after an update or restart some phones leave the guard stopped
         if (Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())) {
             new LockStore(app).clearLock();
             return;

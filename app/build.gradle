@@ -13,7 +13,8 @@ android {
         applicationId 'org.alahsan.timerlock'
         minSdk 26
         targetSdk 34
-        versionCode 1
+        // every CI build gets a higher number, so a new APK always installs as an update
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer)
         versionName '1.0'
     }
 

@@ -21,4 +21,8 @@ final class Guard {
     static void dump(PrintWriter pw) { }
 
     static String label(Context c) { return ""; }
+
+    static boolean canSelfFix(Context c) { return false; }
+
+    static boolean repair(Context c) { return false; }
 }

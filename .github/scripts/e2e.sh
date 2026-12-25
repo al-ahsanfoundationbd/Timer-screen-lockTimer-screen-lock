@@ -109,6 +109,14 @@ adb shell am start -n $PKG/.MainActivity; sleep 3
 ui has-text "✓ চালু আছে — লক চলার সময় পুরো" && ok "overlay permission shows as on" || bad "overlay permission shows as on"
 if [ "$FLAVOR" = strict ]; then
   ui has-text "✓ চালু আছে — লক চলার সময় উপর" && ok "strict guard shows as on" || bad "strict guard shows as on"
+  # One-time grant: after it the app switches its own guard back on when the phone stops it.
+  adb shell pm grant $PKG android.permission.WRITE_SECURE_SETTINGS
+  adb shell input keyevent KEYCODE_HOME; sleep 1
+  adb shell settings put secure enabled_accessibility_services '""'; sleep 3
+  adb shell am start -n $PKG/.MainActivity; sleep 5
+  adb shell am start -n $PKG/.MainActivity; sleep 2
+  ui has-text "স্বয়ংক্রিয় মেরামত চালু" && ok "guard switched itself back on after it was stopped" || bad "guard switched itself back on after it was stopped"
+  adb shell settings get secure enabled_accessibility_services
 fi
 shot 02-permissions-on
 

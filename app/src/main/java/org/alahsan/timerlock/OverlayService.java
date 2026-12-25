@@ -31,6 +31,7 @@ public class OverlayService extends Service {
     private void frontTick() {
         handler.removeCallbacks(front);
         if (!new LockStore(this).isLocked()) return;
+        if (Guard.SUPPORTED && !Guard.active()) Guard.repair(this); // the phone stopped the guard mid-lock
         LockFront.ensure(this);
         handler.postDelayed(front, 400);
     }
