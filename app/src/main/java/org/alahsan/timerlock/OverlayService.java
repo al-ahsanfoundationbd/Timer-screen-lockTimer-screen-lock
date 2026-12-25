@@ -24,6 +24,16 @@ import java.io.PrintWriter;
 public class OverlayService extends Service {
     private static final String CHANNEL = "lock";
     private LockHost host;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable front = this::frontTick;
+
+    /** Every 400 ms during a lock: if anything moved the lock page away, bring it straight back. */
+    private void frontTick() {
+        handler.removeCallbacks(front);
+        if (!new LockStore(this).isLocked()) return;
+        LockFront.ensure(this);
+        handler.postDelayed(front, 400);
+    }
 
     @Override
     public void onCreate() {
@@ -40,6 +50,7 @@ public class OverlayService extends Service {
             return START_NOT_STICKY;
         }
         host.check();
+        frontTick();
         return START_STICKY;
     }
 
@@ -69,6 +80,7 @@ public class OverlayService extends Service {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacks(front);
         if (host != null) host.destroy();
         super.onDestroy();
     }
@@ -79,6 +91,7 @@ public class OverlayService extends Service {
     /** Plain-text state for `adb shell dumpsys activity service ...`, used by the automated emulator test. */
     @Override
     protected void dump(FileDescriptor fd, PrintWriter pw, String[] args) {
+        pw.println("LOCKFRONT resumed=" + LockActivity.resumed);
         pw.println("LOCKMODE " + (Guard.active() ? "strict" : "overlay"));
         pw.println("LOCKGUARD supported=" + Guard.SUPPORTED + " active=" + Guard.active() + " shadeClosed=" + Guard.shadeClosed());
         if (Guard.active()) Guard.dump(pw);

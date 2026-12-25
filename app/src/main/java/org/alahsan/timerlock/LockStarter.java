@@ -17,6 +17,7 @@ public class LockStarter extends BroadcastReceiver {
         if (!overlayOn(c)) return false;
         new LockStore(c).startLock(endAt);
         c.startForegroundService(new Intent(c, OverlayService.class));
+        LockFront.ensure(c, true);
         return true;
     }
 

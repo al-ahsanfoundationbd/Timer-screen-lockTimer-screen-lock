@@ -9,12 +9,13 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 
 /**
- * Saved state: the emergency key (salted hash only — the app itself generates the key and
- * shows it once), the lock message and when the lock ends. A lock lasts only until the phone
+ * Saved state: the emergency key (salted hash only — either the user's own PIN or a key the
+ * app generates and shows once), the lock message and when the lock ends. A lock lasts only until the phone
  * restarts, so restarting the phone always unlocks it.
  */
 final class LockStore {
     static final int KEY_LEN = 8;
+    static final int MIN_PIN = 4;
     static final int MAX_FAILS = 5;
     static final long WAIT_MS = 30_000L;
     static final int MAX_MESSAGE = 200;
@@ -40,6 +41,29 @@ final class LockStore {
         String s = hex(salt);
         p.edit().putString("key_salt", s).putString("key_hash", hash(s, k.toString())).commit();
         return k.toString();
+    }
+
+    /** Saves the user's own PIN (4–8 digits, Bengali digits allowed). @return false when it is not valid. */
+    synchronized boolean setPin(String pin) {
+        String k = asciiDigits(pin);
+        if (k == null || k.length() < MIN_PIN || k.length() > KEY_LEN) return false;
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        String s = hex(salt);
+        p.edit().putString("key_salt", s).putString("key_hash", hash(s, k)).commit();
+        return true;
+    }
+
+    /** "১২৩৪" or "1234" -> "1234"; null when anything other than digits is present. */
+    static String asciiDigits(String in) {
+        if (in == null) return null;
+        StringBuilder b = new StringBuilder();
+        for (char ch : in.trim().toCharArray()) {
+            if (ch >= '0' && ch <= '9') b.append(ch);
+            else if (ch >= '০' && ch <= '৯') b.append((char) ('0' + (ch - '০')));
+            else return null;
+        }
+        return b.toString();
     }
 
     boolean checkKey(String key) {

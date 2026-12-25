@@ -55,6 +55,7 @@ public class GuardService extends AccessibilityService {
     private void watchTick() {
         if (store == null || !store.isLocked()) return;
         if (shadeOpen()) closeShade();
+        LockFront.ensure(this);
         handler.postDelayed(watch, 400);
     }
 
@@ -64,6 +65,10 @@ public class GuardService extends AccessibilityService {
         CharSequence pkg = e.getPackageName();
         if (pkg != null && SYSTEM_UI.contentEquals(pkg)) {
             if (shadeOpen()) closeShade();
+        } else if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg != null
+                && !getPackageName().contentEquals(pkg)) {
+            // home screen, recents or another app came to the front: put the lock back at once
+            LockFront.ensure(this, true);
         } else if (e.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED && shadeOpen()) {
             closeShade();
         }
